@@ -1,82 +1,190 @@
-# Network Core Library
+# Network Server API
 
 ## Overview
 
-`network.hpp` contains the low-level networking primitives shared by both client and server.
-It defines packet structures, headers, SAFE packet tracking, and the `packet_handler`.
+The `server` class provides an asynchronous UDP server with built-in reliable packet handling (SAFE protocol).
+It manages connected clients, message dispatching, and acknowledgment logic.
+
+Designed for multiplayer game servers using ECS-based architectures.
 
 ---
 
-## Packet Format
+## Features
 
-### Header (`net::Header`)
-
-| Field      | Type     | Description                 |
-|------------|----------|-----------------------------|
-| `id`       | size_t   | Message / entity identifier |
-| `protocol` | uint16_t | BASIC or SAFE               |
-| `safeUid`  | uint16_t | SAFE acknowledgment ID      |
-| `size`     | uint16_t | Payload size                |
-| `type`     | uint16_t | Message type                |
+- Fully UDP-based server
+- TCP-like reliability layer (SAFE)
+- Client auto-discovery
+- Thread-safe message queue
+- Broadcast and selective messaging
 
 ---
 
-### Packet (`net::Packet`)
+## Class: `server`
+
+### Constructor
 
 ```cpp
-struct Packet {
-    Header header;
-    const void *data;
-};
+server(short port);
 ````
 
+Creates and binds a UDP server.
+
+#### Parameters
+
+- `port` – UDP port to listen on
+
 ---
 
-## SAFE Protocol Internals
-
-### PendingPackets
-
-Tracks unacknowledged SAFE packets.
+### Public Members
 
 ```cpp
-std::unordered_map<
-    int, std::unordered_map<int, SafePacket>
->
+std::atomic_bool running;
+```
+
+Indicates whether the server is currently running.
+
+---
+
+### send()
+
+```cpp
+void send(
+    const std::string &client,
+    size_t id,
+    uint16_t protocol,
+    uint16_t type,
+    uint16_t size,
+    const void *data,
+    uint16_t uid = 0
+);
+```
+
+Sends a packet to a specific client.
+
+---
+
+### sendAll()
+
+```cpp
+void sendAll(
+    size_t id,
+    uint16_t protocol,
+    uint16_t type,
+    uint16_t size,
+    const void *data
+);
+```
+
+Broadcasts a packet to all connected clients.
+
+---
+
+### sendAllExcept()
+
+```cpp
+void sendAllExcept(
+    const std::string &clientToExcept,
+    size_t id,
+    uint16_t protocol,
+    uint16_t type,
+    uint16_t size,
+    const void *data
+);
+```
+
+Broadcasts a packet to all clients except one.
+
+---
+
+### pushMessage()
+
+```cpp
+void pushMessage(
+    size_t id,
+    uint16_t protocol,
+    uint16_t type,
+    uint16_t size,
+    const void *data
+);
+```
+
+Queues a packet for later broadcast.
+
+---
+
+### sendMessages()
+
+```cpp
+void sendMessages();
+```
+
+Flushes the send queue and dispatches all queued packets.
+
+---
+
+### popMessage()
+
+```cpp
+bool popMessage(std::pair<std::string, data> &out);
+```
+
+Retrieves a received message.
+
+#### Returns
+
+- `true` if a message was available
+- `false` otherwise
+
+---
+
+### Client Management
+
+```cpp
+void removeClient(std::string &client);
+void clear();
+void allowNewClient(bool enable);
+size_t size() const;
 ```
 
 ---
 
-### Retransmission
+## Client Identification
 
-* Timeout: `TIME_OUT` (default: 100ms)
-* Retransmission continues until ACK is received
-* Automatic cancellation on client disconnect
+Clients are identified using:
 
----
+```
+<ip>:<port>
+```
 
-## packet_handler
-
-Responsible for:
-
-* Packet serialization
-* Sending packets
-* SAFE retransmission scheduling
-* ACK handling
+Each client is assigned a unique **SAFE UDP ID** internally.
 
 ---
 
-## Constants
+## Threading Model
 
-| Name               | Value      |
-| ------------------ | ---------- |
-| `TIME_OUT`         | 100 ms     |
-| `DEFAULT_SAFE_UID` | 0          |
-| Max Packet Size    | 1024 bytes |
+- One dedicated network thread
+- Message queues protected by mutex
+- Asynchronous I/O using Boost.Asio
 
 ---
 
-## Design Philosophy
+## Example
 
-* UDP-first architecture
-* Explicit reliability when needed
-* Minimal overhead for real-time gameplay
+```cpp
+server srv(8080);
+
+while (srv.running) {
+    std::pair<std::string, data> msg;
+    while (srv.popMessage(msg)) {
+        // Process message
+    }
+}
+```
+
+---
+
+## Notes
+
+- SAFE packets are retransmitted until acknowledged
+- Client connections are stateless (UDP-based)
+- Max packet size: **1024 bytes**
